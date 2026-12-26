@@ -1,0 +1,13 @@
+{
+  "name": "invoice-offline",
+  "version": "0.1.0",
+  "description": "Make an invoice in the browser and save it as PDF. Uzbek, Russian and English. No server.",
+  "main": "invoice.js",
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT"
+}

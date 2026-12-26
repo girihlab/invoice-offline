@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="uz"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>invoice-offline</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#e9ecea;color:#17211d;font:15px/1.45 system-ui,sans-serif}
+.bar{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;padding:16px}
+button,select{font:inherit;padding:9px 14px;border:1px solid #9aa8a1;border-radius:6px;background:#fff;color:inherit;cursor:pointer}
+#print{background:#14533c;border-color:#14533c;color:#fff}
+main{background:#fff;max-width:800px;margin:0 auto 40px;padding:40px}
+h1{margin:0 0 24px;font-size:32px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px 32px}
+label{display:block;font-size:13px;color:#53615a}
+input,textarea{display:block;width:100%;font:inherit;color:#17211d;background:#fff;border:1px solid #c6cfca;border-radius:4px;padding:8px}
+textarea{resize:vertical}table{width:100%;border-collapse:collapse;margin:28px 0 12px}
+th{text-align:left;font-size:13px;color:#53615a;border-bottom:2px solid #17211d;padding:6px}td{padding:6px;border-bottom:1px solid #dde3e0}
+.n{text-align:right;width:17%}.n input{text-align:right}.x{width:40px}.x button{padding:4px 9px}
+.sum{white-space:nowrap;font-variant-numeric:tabular-nums}
+dl{display:grid;grid-template-columns:1fr auto;gap:8px 24px;max-width:340px;margin:20px 0 28px auto;align-items:center}
+dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}.total{font-weight:700;font-size:19px}
+#tax{display:inline-block;width:70px}.bad{border-color:#b3261e;background:#fdeceb}
+@media(max-width:600px){main{padding:20px 12px}.grid{grid-template-columns:1fr}td,th{padding:4px 2px}.n{width:21%}}
+@media print{body{background:#fff}.bar,.x,#add{display:none}main{margin:0;max-width:none;padding:0}input,textarea{border-color:transparent;padding:2px 0;resize:none}.grid{grid-template-columns:1fr 1fr}}
+</style></head><body>
+<div class="bar"><select id="lang" aria-label="Language"><option value="uz">Oʻzbekcha</option><option value="ru">Русский</option><option value="en">English</option></select><button id="print" data-t="print"></button><button id="clear" data-t="clear"></button></div>
+<main><h1 data-t="title"></h1>
+<div class="grid">
+<label><span data-t="number"></span><input data-f="number"></label><label><span data-t="date"></span><input type="date" data-f="date"></label>
+<label><span data-t="from"></span><textarea rows="4" data-f="from"></textarea></label><label><span data-t="to"></span><textarea rows="4" data-f="to"></textarea></label></div>
+<table><thead><tr><th data-t="item"></th><th class="n" data-t="qty"></th><th class="n" data-t="price"></th><th class="n" data-t="amount"></th><th class="x"></th></tr></thead><tbody id="rows"></tbody></table>
+<button id="add" data-t="add"></button>
+<dl><dt data-t="subtotal"></dt><dd id="subtotal"></dd><dt><span data-t="tax"></span> <input id="tax" data-f="tax" inputmode="decimal"> %</dt><dd id="taxsum"></dd><dt class="total" data-t="total"></dt><dd class="total" id="total"></dd></dl>
+<div class="grid"><label><span data-t="currency"></span><input data-f="currency"></label></div><br>
+<label><span data-t="notes"></span><textarea rows="3" data-f="notes"></textarea></label></main>
+<script src="invoice.js"></script>
+<script>
+const T = {
+  uz: { title: 'Hisob', print: 'Chop etish yoki PDF', clear: 'Tozalash', number: 'Raqami', date: 'Sana', from: 'Kimdan', to: 'Kimga', item: 'Nomi', qty: 'Soni', price: 'Narxi', amount: 'Summa', add: 'Qator qoʻshish', subtotal: 'Jami', tax: 'Soliq', total: 'Toʻlov uchun', currency: 'Valyuta', notes: 'Izoh', remove: 'Qatorni oʻchirish', sure: 'Barcha maʼlumot oʻchirilsinmi?' },
+  ru: { title: 'Счёт', print: 'Печать или PDF', clear: 'Очистить', number: 'Номер', date: 'Дата', from: 'От кого', to: 'Кому', item: 'Наименование', qty: 'Кол-во', price: 'Цена', amount: 'Сумма', add: 'Добавить строку', subtotal: 'Итого', tax: 'Налог', total: 'К оплате', currency: 'Валюта', notes: 'Примечание', remove: 'Удалить строку', sure: 'Удалить все данные?' },
+  en: { title: 'Invoice', print: 'Print or save PDF', clear: 'Clear', number: 'Number', date: 'Date', from: 'From', to: 'Bill to', item: 'Item', qty: 'Quantity', price: 'Price', amount: 'Amount', add: 'Add line', subtotal: 'Subtotal', tax: 'Tax', total: 'Total due', currency: 'Currency', notes: 'Notes', remove: 'Remove line', sure: 'Delete everything you entered?' },
+};
+const KEY = 'invoice-offline';
+const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
+const blank = () => ({ lang: 'uz', number: '1', date: today(), from: '', to: '', tax: '0', currency: "so'm", notes: '', items: [{ name: '', quantity: '1', price: '0' }] });
+let state = blank();
+try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && Array.isArray(s.items) && T[s.lang]) state = { ...state, ...s }; } catch {}
+const $ = (id) => document.getElementById(id);
+
+function update() {
+  const r = Invoice.calculate(state.items, state.tax);
+  const money = (v) => `${Invoice.formatMoney(v)} ${state.currency}`;
+  [...$('rows').rows].forEach((tr, i) => {
+    tr.querySelector('.sum').textContent = r.lines[i] === null ? '—' : Invoice.formatMoney(r.lines[i]);
+    tr.querySelector('[data-k=quantity]').classList.toggle('bad', Invoice.parseDecimal(state.items[i].quantity, 3) === null);
+    tr.querySelector('[data-k=price]').classList.toggle('bad', Invoice.parseDecimal(state.items[i].price, 2) === null);
+  });
+  $('tax').classList.toggle('bad', Invoice.parseDecimal(state.tax, 2) === null);
+  $('subtotal').textContent = r.valid ? money(r.subtotal) : '—';
+  $('taxsum').textContent = r.valid ? money(r.tax) : '—';
+  $('total').textContent = r.valid ? money(r.total) : '—';
+  try { localStorage.setItem(KEY, JSON.stringify(state)); } catch {}
+}
+function render() {
+  const t = T[state.lang];
+  document.documentElement.lang = $('lang').value = state.lang;
+  document.querySelectorAll('[data-t]').forEach((e) => { e.textContent = t[e.dataset.t]; });
+  document.querySelectorAll('[data-f]').forEach((e) => { e.value = state[e.dataset.f]; });
+  $('rows').replaceChildren(...state.items.map((item, i) => {
+    const tr = document.createElement('tr');
+    for (const [k, label] of [['name', t.item], ['quantity', t.qty], ['price', t.price]]) {
+      const input = document.createElement('input');
+      input.value = item[k]; input.dataset.k = k; input.setAttribute('aria-label', label);
+      if (k !== 'name') input.inputMode = 'decimal';
+      input.oninput = () => { item[k] = input.value; update(); };
+      const td = tr.insertCell(); td.className = k === 'name' ? '' : 'n'; td.append(input);
+    }
+    tr.insertCell().className = 'n sum';
+    const del = document.createElement('button');
+    del.textContent = '×'; del.setAttribute('aria-label', t.remove);
+    del.onclick = () => { state.items.splice(i, 1); render(); };
+    const td = tr.insertCell(); td.className = 'x'; td.append(del);
+    return tr;
+  }));
+  update();
+}
+document.querySelectorAll('[data-f]').forEach((e) => { e.oninput = () => { state[e.dataset.f] = e.value; update(); }; });
+$('lang').onchange = (e) => { state.lang = e.target.value; render(); };
+$('add').onclick = () => { state.items.push({ name: '', quantity: '1', price: '0' }); render(); $('rows').lastElementChild.querySelector('input').focus(); };
+$('print').onclick = () => print();
+$('clear').onclick = () => { if (confirm(T[state.lang].sure)) { state = { ...blank(), lang: state.lang }; render(); } };
+render();
+</script></body></html>
